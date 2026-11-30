@@ -41,9 +41,9 @@
 //
 // Calibration (recomputed from the snapshot, same definitions as above):
 //   top 10 order matches DESIGN-M1r1 §1.9, every value within 1.2%;
-//   top-20 implied/TVL in [0.013, 2.781], inside the issued-protocol
+//   top-20 implied/TVL in [0.035, 2.781], inside the issued-protocol
 //   P10-P90 band [0.013, 2.975]; Kendall tau against a pure-TVL ranking
-//   0.465, so the board is not TVL in disguise.
+//   0.461, so the board is not TVL in disguise.
 //   Sensitivity (top-20 turnover / rank shift, shared rows):
 //   growth +50% 3 / 25, growth -50% 2 / 49, age +50% 3 / 24,
 //   age -50% 4 / 29, growth+age ablated 8 rows out. All pass the

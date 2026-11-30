@@ -40,9 +40,9 @@ staked names, minus 11 version-marked names, minus 0 exchange-prefixed
 names = **198 rows**, watchlist 40/40 included.
 
 Calibration on the snapshot: top 10 order and values match the design
-recalculation within 1.2%; top-20 implied/TVL runs 0.013–2.781, inside the
+recalculation within 1.2%; top-20 implied/TVL runs 0.035–2.781, inside the
 issued-protocol P10–P90 band 0.013–2.975; Kendall tau against a pure-TVL
-ranking is 0.465. Sensitivity (top 20): growth +50% turns over 3 rows and
+ranking is 0.461. Sensitivity (top 20): growth +50% turns over 3 rows and
 shifts 25 ranks; growth −50% turns over 2 and shifts 49; age +50% turns
 over 3 and shifts 24; age −50% turns over 4 and shifts 29; ablating both
 factors turns over 8 rows. Each factor moves the board.
