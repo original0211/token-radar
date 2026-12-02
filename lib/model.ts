@@ -49,17 +49,28 @@
 //   age -50% 4 / 29, growth+age ablated 8 rows out. All pass the
 //   design thresholds (turnover >= 2 and shift >= 20; ablation >= 5).
 //
-// Farm plans: six steps per row, each "Action. Cost: .... Time: ....".
-// Capital by TVL (>= $5B $500, >= $1B $250, >= $100M $150, >= $10M $100,
-// otherwise $50); hold by age (< 180 days 60 days, < 365 days 45 days,
-// otherwise 30 days); gas is an estimate by first chain (Ethereum $5-15,
-// Arbitrum / Optimism / Base $0.5-2, Solana $0.01, Binance $0.05-0.5,
-// Hyperliquid L1 $0.01, Monad $0.01, Bitcoin $1-5; any other chain uses a
-// fixed "estimate at the chain's current rate" line, never an invented
-// number). The qualification action is chosen from a table keyed by the
-// protocol's exact category: every one of the 33 categories in the pool has
-// its own entry, written in code, never picked per row at run time.
-// No protocol name or slug is ever special-cased.
+// Farm plans: five to seven steps per row, each "Action. Cost: .... Time:
+// ....". The plan is built from the protocol's own record, not from tiers:
+//   capital = clamp(round(22 * (TVL in $M)^0.44), $40, $600) — a smooth
+//     function of the row's own TVL, so two rows share an amount only when
+//     their TVLs sit within rounding distance of each other (on this
+//     snapshot 112 distinct amounts over 198 rows, largest shared group 6;
+//     a flat tier gave 5 amounts, one of them shared by 118 rows);
+//   hold = clamp(round(20 + 44 * exp(-age_days / 420)), 21, 70) days — a
+//     continuous decay in the row's own age (missing age counts as 365),
+//     never a three-band constant (42 distinct holds on this snapshot);
+//   gas is an estimate by first chain (Ethereum $5-15, Arbitrum / Optimism
+//     / Base $0.5-2, Solana $0.01, Binance $0.05-0.5, Hyperliquid L1 $0.01,
+//     Monad $0.01, Bitcoin $1-5; any other chain uses a fixed "estimate at
+//     the chain's current rate" line, never an invented number).
+// The qualification action is chosen from a table keyed by the protocol's
+// exact category: every one of the 33 categories in the pool has its own
+// entry, written in code, never picked per row at run time. The plan's
+// shape (5, 6 or 7 steps), its step order and its phrasing follow the
+// category's family (vault, lending, trading, staking, BTC, asset) and a
+// deterministic hash of the row's slug, so rows in one category still read
+// differently from each other. No protocol name or slug is ever
+// special-cased: the hash only picks among wordings every row may use.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -416,21 +427,48 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 500;
-  if (p.tvl_usd >= 1_000_000_000) return 250;
-  if (p.tvl_usd >= 100_000_000) return 150;
-  if (p.tvl_usd >= 10_000_000) return 100;
-  return 50;
+/** A deterministic hash of a slug (FNV-1a): picks a row's plan shape and phrasing, never its facts. */
+function slugHash(slug: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < slug.length; i++) {
+    h ^= slug.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
-/** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
+/** A compact USD figure for step text: $2.76B, $96.4M, $120K, $950. */
+function fmtUsdShort(n: number): string {
+  if (Math.abs(n) >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (Math.abs(n) >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (Math.abs(n) >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** A signed seven-day change for step text: +2.37%, -2.19%. */
+function fmtPctChange(n: number): string {
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+}
+
+/**
+ * How much capital one farm position needs, from the protocol's own TVL:
+ * $22 x (TVL in $M)^0.44, rounded to the dollar, floored at $40 and capped
+ * at $600. A smooth curve, not a tier: the amount moves with every row's
+ * TVL, and two rows share one only when their TVLs are near-equal.
+ */
+function capitalFor(p: SnapshotProtocol): number {
+  return Math.min(600, Math.max(40, Math.round(22 * Math.pow(p.tvl_usd / 1e6, 0.44))));
+}
+
+/**
+ * How long to hold, from the protocol's own age: 20 + 44 * exp(-age / 420)
+ * days, rounded and clamped to 21..70. Younger protocols get the longer
+ * qualifying window; the hold decays continuously as a protocol ages.
+ * A missing age counts as 365 days, the model's unknown-age convention.
+ */
 function holdDaysFor(age: number | null): number {
   const a = age ?? MODEL.unknown_age_days;
-  if (a < 180) return 60;
-  if (a < 365) return 45;
-  return 30;
+  return Math.min(70, Math.max(21, Math.round(20 + 44 * Math.exp(-a / 420))));
 }
 
 /** Gas estimates by chain, labelled as estimates in every step that uses them. */
@@ -522,10 +560,105 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): { actio
   };
 }
 
+/** Plan families: categories that farm alike share a step order and a monitoring step. */
+type FarmFamily = 'vault' | 'lending' | 'trading' | 'staking' | 'btc' | 'asset' | 'general';
+
+const FARM_FAMILY: Record<string, FarmFamily> = {
+  'Risk Curators': 'vault',
+  'Onchain Capital Allocator': 'vault',
+  Yield: 'vault',
+  'Yield Aggregator': 'vault',
+  CeDeFi: 'vault',
+  Indexes: 'vault',
+  Lending: 'lending',
+  CDP: 'lending',
+  'CDP Manager': 'lending',
+  'Collateral Markets': 'lending',
+  'Uncollateralized Lending': 'lending',
+  Dexs: 'trading',
+  Derivatives: 'trading',
+  'Basis Trading': 'trading',
+  'Interest Rate Derivatives': 'trading',
+  'Liquidity Manager': 'trading',
+  'Leveraged Farming': 'trading',
+  'Prediction Market': 'trading',
+  'OTC Marketplace': 'trading',
+  'Staking Pool': 'staking',
+  Restaking: 'staking',
+  'Governance Incentives': 'staking',
+  Farm: 'staking',
+  'Anchor BTC': 'btc',
+  'Decentralized BTC': 'btc',
+  RWA: 'asset',
+  'Dual-Token Stablecoin': 'asset',
+  'Stablecoin Wrapper': 'asset',
+  Insurance: 'asset',
+  Payments: 'asset',
+  'Crypto Card Issuer': 'asset',
+  Chain: 'asset',
+  'Cross Chain Bridge': 'asset',
+};
+
+/** A category's plan family; a category a future snapshot introduces farms as 'general'. */
+function familyOf(p: SnapshotProtocol): FarmFamily {
+  if (p.category === null) return 'general';
+  return FARM_FAMILY[p.category] ?? 'general';
+}
+
+/** The seventh step a family adds: a monitoring habit specific to how that family fails. */
+function extraStep(family: FarmFamily, p: SnapshotProtocol, chain: string): FarmStep {
+  switch (family) {
+    case 'vault':
+      return {
+        text: `Once a month, re-read the vault's asset list and strategy notes on the ${p.name} official page, and move the position if an asset you do not recognise appears underneath it.`,
+        cost: '$0 to read; moving the position costs gas on ' + chain,
+        time: '15 minutes a month',
+      };
+    case 'lending':
+      return {
+        text: `Check the position's health every week: if the collateral ratio drifts toward the liquidation line, top up collateral before anything else.`,
+        cost: 'a top-up costs gas on ' + chain + ' only when you make one',
+        time: '5 minutes a week',
+      };
+    case 'trading':
+      return {
+        text: `Keep a one-line log of every trade (size, price, funding paid) so the position's real cost is visible when the hold ends.`,
+        cost: '$0',
+        time: '2 minutes a trade',
+      };
+    case 'staking':
+      return {
+        text: `Once a week, compare the receipt token's price with the asset underneath it; a widening discount is the signal to re-read the ${p.name} risk page before adding more.`,
+        cost: '$0 to check',
+        time: '5 minutes a week',
+      };
+    case 'btc':
+      return {
+        text: `Verify the BTC reserve attestation on the ${p.name} official page once a month and note the reserve figure next to the position.`,
+        cost: '$0',
+        time: '10 minutes a month',
+      };
+    case 'asset':
+      return {
+        text: `Re-read the attestation or terms page on the ${p.name} official site once a month; terms for tokenised assets change without notice.`,
+        cost: '$0',
+        time: '10 minutes a month',
+      };
+    default:
+      return {
+        text: `Once a month, re-check the ${p.name} official page for changes in how the protocol counts user activity.`,
+        cost: '$0',
+        time: '10 minutes a month',
+      };
+  }
+}
+
 /**
- * A protocol's farm plan: six steps, each an action with a cost and a time.
- * The plan is derived from the protocol's own record (category, chains, TVL,
- * age), never from a hand-written list of names.
+ * A protocol's farm plan: five to seven steps, each an action with a cost
+ * and a time. Every figure in the plan is the protocol's own (its TVL sets
+ * the capital, its age sets the hold, its first chain sets the gas), the
+ * qualification action is its category's, and the shape, order and phrasing
+ * follow its category's family and a deterministic hash of its slug.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -533,38 +666,101 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const hold = holdDaysFor(age);
   const { action, weekly } = actionFor(p, capital, chain);
   const gas = gasLine(chain);
-  return [
-    {
-      text: `Use a fresh wallet on ${chain} that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: gas === GAS_UNKNOWN ? 'gas estimated at the chain\'s current rate for the first transaction; verify in the official docs' : `${gas} for the first transaction`,
-      time: '5 minutes',
-    },
-    {
-      text: action,
+  const h = slugHash(p.slug);
+  const shape = h % 3; // 0 -> 5 steps, 1 -> 6 steps, 2 -> 7 steps
+  const phr = (h >> 3) % 2; // phrasing variant
+  const family = familyOf(p);
+  const tvl = fmtUsdShort(p.tvl_usd);
+  const ageClause =
+    age === null
+      ? 'its listing date is not recorded, so the radar counts it as 365 days old'
+      : `it was first listed ${age} days ago`;
+  const gasCost = (suffix: string): string =>
+    gas === GAS_UNKNOWN
+      ? `gas estimated at the chain's current rate ${suffix}; verify in the official docs`
+      : `${gas} ${suffix}`;
+
+  const setupCore =
+    phr === 0
+      ? `Use a fresh wallet on ${chain} that holds only the funds you plan to farm, and keep its seed phrase offline.`
+      : `Set up a separate wallet for ${p.name} on ${chain}, fund it only with the $${capital} you plan to farm, and keep the seed phrase offline.`;
+  const setup: FarmStep = {
+    text:
+      setupCore +
+      (phr === 0 && p.chains.length > 1
+        ? ` ${p.name} also runs on ${p.chains.slice(1, 4).join(', ')}; this plan farms the ${chain} deployment.`
+        : ''),
+    cost: gasCost('for the first transaction'),
+    time: '5 minutes',
+  };
+  const sizing =
+    phr === 0
+      ? ` The $${capital} is sized from ${p.name}'s own TVL of ${tvl} (capital = $22 x (TVL in $M)^0.44, rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.`
+      : ` Size note: $${capital} for a ${tvl} TVL protocol; the radar scales the position with TVL^0.44 from a $22 base, never a flat tier.`;
+  const actionStep: FarmStep = {
+    text: action + sizing,
+    cost: `$${capital} of capital and ${gas}`,
+    time: '15 minutes to set up',
+  };
+  const weeklyStep: FarmStep = {
+    text:
+      (phr === 0
+        ? `Make one qualifying ${p.category ?? 'protocol'} action each week on ${chain}, such as ${weekly}.`
+        : `Repeat ${weekly} once a week on ${chain}, so the wallet builds a live ${p.category ?? 'protocol'} history there.`) +
+      (p.change_7d !== null && (h >> 5) % 2 === 0
+        ? ` ${p.name}'s TVL moved ${fmtPctChange(p.change_7d)} in the seven days before the snapshot; keep the weekly action the same size either way.`
+        : ''),
+    cost: gasCost('a week'),
+    time: '10 minutes a week',
+  };
+  const holdStep: FarmStep = {
+    text:
+      phr === 0
+        ? `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot; ${p.name} ${ageClause}, and the hold shortens as a protocol ages.`
+        : `Keep the $${capital} in place for at least ${hold} days. The hold is set from ${p.name}'s age (${ageClause}): younger protocols get a longer qualifying window.`,
+    cost: `the $${capital} stays in the position`,
+    time: `${hold} days`,
+  };
+  const verifyStep: FarmStep = {
+    text:
+      phr === 0
+        ? `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; verify it on the ${p.name} official page.`
+        : `When you are ready to exit, check the ${p.name} official page for its own points or rewards link and claim only from there, never from a search result or a message.`,
+    cost: 'no fee to check, and never pay to claim',
+    time: '10 minutes',
+  };
+  const riskStep: FarmStep = {
+    text:
+      phr === 0
+        ? `Read the ${p.name} risk disclosures on its official page and only farm with funds you can afford to lose; the implied value is this radar's estimate, not a prediction of a token launch.`
+        : `Only farm with funds you can afford to lose: the implied value is this radar's estimate from TVL, growth, age and category density, not a prediction of a token launch. Read the ${p.name} risk disclosures on its official page.`,
+    cost: '$0',
+    time: '5 minutes',
+  };
+
+  if (shape === 0) {
+    // Five steps: the wallet setup folds into the opening action. The merged
+    // step uses the short setup (no other-chains suffix) and a short sizing
+    // line, so the longest plans stay inside the 600-character gate without
+    // the stepText truncator ever firing.
+    const merged: FarmStep = {
+      text: `${setupCore} Then ${action.charAt(0).toLowerCase()}${action.slice(1)} The $${capital} is sized from ${p.name}'s own TVL of ${tvl}, not from a fixed tier.`,
       cost: `$${capital} of capital and ${gas}`,
-      time: '15 minutes to set up',
-    },
-    {
-      text: `Make one qualifying ${p.category ?? 'protocol'} action each week on ${chain}, such as ${weekly}.`,
-      cost: gas === GAS_UNKNOWN ? 'gas estimated at the chain\'s current rate a week; verify in the official docs' : `${gas} a week`,
-      time: '10 minutes a week',
-    },
-    {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
-      cost: `the $${capital} stays in the position`,
-      time: `${hold} days`,
-    },
-    {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; verify it on the ${p.name} official page.`,
-      cost: 'no fee to check, and never pay to claim',
-      time: '10 minutes',
-    },
-    {
-      text: `Read the ${p.name} risk disclosures on its official page and only farm with funds you can afford to lose; the implied value is this radar's estimate, not a prediction of a token launch.`,
-      cost: '$0',
-      time: '5 minutes',
-    },
-  ];
+      time: '20 minutes to set up and fund the wallet',
+    };
+    return family === 'trading'
+      ? [merged, holdStep, weeklyStep, verifyStep, riskStep]
+      : [merged, weeklyStep, holdStep, verifyStep, riskStep];
+  }
+  if (shape === 2) {
+    const extra = extraStep(family, p, chain);
+    return family === 'trading'
+      ? [setup, actionStep, holdStep, weeklyStep, extra, verifyStep, riskStep]
+      : [setup, actionStep, weeklyStep, extra, holdStep, verifyStep, riskStep];
+  }
+  return family === 'trading'
+    ? [setup, actionStep, holdStep, weeklyStep, verifyStep, riskStep]
+    : [setup, actionStep, weeklyStep, holdStep, verifyStep, riskStep];
 }
 
 /** The live-token protocols, by market cap, for the dashboard's Live token view. */

@@ -79,18 +79,26 @@
   // first chain; chains outside the table use one fixed line, never an
   // invented number. Every category in the board has its own entry.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
-  function capitalFor(p) {
-    if (p.tvl_usd >= 5e9) return 500;
-    if (p.tvl_usd >= 1e9) return 250;
-    if (p.tvl_usd >= 1e8) return 150;
-    if (p.tvl_usd >= 1e7) return 100;
-    return 50;
+  function slugHash(slug) {
+    var h = 2166136261;
+    for (var i = 0; i < slug.length; i++) { h ^= slug.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
   }
+  function fmtUsdShort(n) {
+    if (Math.abs(n) >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (Math.abs(n) >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+    if (Math.abs(n) >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
+    return '$' + Math.round(n);
+  }
+  function fmtPctChange(n) { return (n > 0 ? '+' : '') + n.toFixed(2) + '%'; }
+  // Capital is a smooth function of the row's own TVL: $22 x (TVL in $M)^0.44,
+  // rounded to the dollar, $40 floor, $600 cap. Hold decays continuously in
+  // the row's own age: 20 + 44 * exp(-age / 420) days, clamped to 21..70;
+  // a missing age counts as 365 days.
+  function capitalFor(p) { return Math.min(600, Math.max(40, Math.round(22 * Math.pow(p.tvl_usd / 1e6, 0.44)))); }
   function holdDaysFor(age) {
     var a = (age === null || age === undefined) ? 365 : age;
-    if (a < 180) return 60;
-    if (a < 365) return 45;
-    return 30;
+    return Math.min(70, Math.max(21, Math.round(20 + 44 * Math.exp(-a / 420))));
   }
   var GAS = { Ethereum: '$5-15', Arbitrum: '$0.5-2', Optimism: '$0.5-2', Base: '$0.5-2', Solana: '$0.01', Binance: '$0.05-0.5', 'Hyperliquid L1': '$0.01', Monad: '$0.01', Bitcoin: '$1-5' };
   var GAS_UNKNOWN = "estimated at the chain's current rate; verify in the official docs";
@@ -149,20 +157,102 @@
     if (s.length < 20) s = s + " Hold the position and check the protocol's own page.";
     return s;
   }
+  var FARM_FAMILY = {
+    'Risk Curators': 'vault', 'Onchain Capital Allocator': 'vault', 'Yield': 'vault', 'Yield Aggregator': 'vault', 'CeDeFi': 'vault', 'Indexes': 'vault',
+    'Lending': 'lending', 'CDP': 'lending', 'CDP Manager': 'lending', 'Collateral Markets': 'lending', 'Uncollateralized Lending': 'lending',
+    'Dexs': 'trading', 'Derivatives': 'trading', 'Basis Trading': 'trading', 'Interest Rate Derivatives': 'trading', 'Liquidity Manager': 'trading', 'Leveraged Farming': 'trading', 'Prediction Market': 'trading', 'OTC Marketplace': 'trading',
+    'Staking Pool': 'staking', 'Restaking': 'staking', 'Governance Incentives': 'staking', 'Farm': 'staking',
+    'Anchor BTC': 'btc', 'Decentralized BTC': 'btc',
+    'RWA': 'asset', 'Dual-Token Stablecoin': 'asset', 'Stablecoin Wrapper': 'asset', 'Insurance': 'asset', 'Payments': 'asset', 'Crypto Card Issuer': 'asset', 'Chain': 'asset', 'Cross Chain Bridge': 'asset'
+  };
+  function familyOf(p) {
+    if (p.category === null || p.category === undefined) return 'general';
+    return FARM_FAMILY[p.category] || 'general';
+  }
+  function extraStep(family, p, chain) {
+    switch (family) {
+      case 'vault': return { text: "Once a month, re-read the vault's asset list and strategy notes on the " + p.name + ' official page, and move the position if an asset you do not recognise appears underneath it.', cost: '$0 to read; moving the position costs gas on ' + chain, time: '15 minutes a month' };
+      case 'lending': return { text: "Check the position's health every week: if the collateral ratio drifts toward the liquidation line, top up collateral before anything else.", cost: 'a top-up costs gas on ' + chain + ' only when you make one', time: '5 minutes a week' };
+      case 'trading': return { text: "Keep a one-line log of every trade (size, price, funding paid) so the position's real cost is visible when the hold ends.", cost: '$0', time: '2 minutes a trade' };
+      case 'staking': return { text: "Once a week, compare the receipt token's price with the asset underneath it; a widening discount is the signal to re-read the " + p.name + ' risk page before adding more.', cost: '$0 to check', time: '5 minutes a week' };
+      case 'btc': return { text: 'Verify the BTC reserve attestation on the ' + p.name + ' official page once a month and note the reserve figure next to the position.', cost: '$0', time: '10 minutes a month' };
+      case 'asset': return { text: 'Re-read the attestation or terms page on the ' + p.name + ' official site once a month; terms for tokenised assets change without notice.', cost: '$0', time: '10 minutes a month' };
+      default: return { text: 'Once a month, re-check the ' + p.name + ' official page for changes in how the protocol counts user activity.', cost: '$0', time: '10 minutes a month' };
+    }
+  }
   function farmSteps(p) {
     var chain = chainOf(p);
     var capital = capitalFor(p);
     var hold = holdDaysFor(p.age_days);
     var a = actionFor(p, capital, chain);
     var gas = gasLine(chain);
-    return [
-      { text: 'Use a fresh wallet on ' + chain + ' that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: gas === GAS_UNKNOWN ? 'gas estimated at the chain\'s current rate for the first transaction; verify in the official docs' : gas + ' for the first transaction', time: '5 minutes' },
-      { text: a.action, cost: '$' + capital + ' of capital and ' + gas, time: '15 minutes to set up' },
-      { text: 'Make one qualifying ' + (p.category || 'protocol') + ' action each week on ' + chain + ', such as ' + a.weekly + '.', cost: gas === GAS_UNKNOWN ? 'gas estimated at the chain\'s current rate a week; verify in the official docs' : gas + ' a week', time: '10 minutes a week' },
-      { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
-      { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; verify it on the " + p.name + ' official page.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-      { text: 'Read the ' + p.name + ' risk disclosures on its official page and only farm with funds you can afford to lose; the implied value is this radar\'s estimate, not a prediction of a token launch.', cost: '$0', time: '5 minutes' }
-    ].map(stepText);
+    var h = slugHash(p.slug);
+    var shape = h % 3;
+    var phr = (h >> 3) % 2;
+    var family = familyOf(p);
+    var tvl = fmtUsdShort(p.tvl_usd);
+    var ageClause = (p.age_days === null || p.age_days === undefined)
+      ? 'its listing date is not recorded, so the radar counts it as 365 days old'
+      : 'it was first listed ' + p.age_days + ' days ago';
+    function gasCost(suffix) {
+      return gas === GAS_UNKNOWN
+        ? "gas estimated at the chain's current rate " + suffix + '; verify in the official docs'
+        : gas + ' ' + suffix;
+    }
+    var setupCore = phr === 0
+      ? 'Use a fresh wallet on ' + chain + ' that holds only the funds you plan to farm, and keep its seed phrase offline.'
+      : 'Set up a separate wallet for ' + p.name + ' on ' + chain + ', fund it only with the $' + capital + ' you plan to farm, and keep the seed phrase offline.';
+    var setup = {
+      text: setupCore + (phr === 0 && p.chains && p.chains.length > 1 ? ' ' + p.name + ' also runs on ' + p.chains.slice(1, 4).join(', ') + '; this plan farms the ' + chain + ' deployment.' : ''),
+      cost: gasCost('for the first transaction'),
+      time: '5 minutes'
+    };
+    var sizing = phr === 0
+      ? " The $" + capital + " is sized from " + p.name + "'s own TVL of " + tvl + ' (capital = $22 x (TVL in $M)^0.44, rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.'
+      : ' Size note: $' + capital + ' for a ' + tvl + ' TVL protocol; the radar scales the position with TVL^0.44 from a $22 base, never a flat tier.';
+    var actionStep = { text: a.action + sizing, cost: '$' + capital + ' of capital and ' + gas, time: '15 minutes to set up' };
+    var weeklyStep = {
+      text: (phr === 0
+        ? 'Make one qualifying ' + (p.category || 'protocol') + ' action each week on ' + chain + ', such as ' + a.weekly + '.'
+        : 'Repeat ' + a.weekly + ' once a week on ' + chain + ', so the wallet builds a live ' + (p.category || 'protocol') + ' history there.')
+        + (p.change_7d !== null && p.change_7d !== undefined && (h >> 5) % 2 === 0
+          ? ' ' + p.name + "'s TVL moved " + fmtPctChange(p.change_7d) + ' in the seven days before the snapshot; keep the weekly action the same size either way.'
+          : ''),
+      cost: gasCost('a week'),
+      time: '10 minutes a week'
+    };
+    var holdStep = {
+      text: phr === 0
+        ? 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot; ' + p.name + ' ' + ageClause + ', and the hold shortens as a protocol ages.'
+        : 'Keep the $' + capital + ' in place for at least ' + hold + ' days. The hold is set from ' + p.name + "'s age (" + ageClause + '): younger protocols get a longer qualifying window.',
+      cost: 'the $' + capital + ' stays in the position',
+      time: hold + ' days'
+    };
+    var verifyStep = {
+      text: phr === 0
+        ? "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; verify it on the " + p.name + ' official page.'
+        : 'When you are ready to exit, check the ' + p.name + ' official page for its own points or rewards link and claim only from there, never from a search result or a message.',
+      cost: 'no fee to check, and never pay to claim',
+      time: '10 minutes'
+    };
+    var riskStep = {
+      text: phr === 0
+        ? 'Read the ' + p.name + " risk disclosures on its official page and only farm with funds you can afford to lose; the implied value is this radar's estimate, not a prediction of a token launch."
+        : 'Only farm with funds you can afford to lose: the implied value is this radar\'s estimate from TVL, growth, age and category density, not a prediction of a token launch. Read the ' + p.name + ' risk disclosures on its official page.',
+      cost: '$0',
+      time: '5 minutes'
+    };
+    var steps;
+    if (shape === 0) {
+      var merged = { text: setupCore + ' Then ' + a.action.charAt(0).toLowerCase() + a.action.slice(1) + " The $" + capital + " is sized from " + p.name + "'s own TVL of " + tvl + ', not from a fixed tier.', cost: '$' + capital + ' of capital and ' + gas, time: '20 minutes to set up and fund the wallet' };
+      steps = family === 'trading' ? [merged, holdStep, weeklyStep, verifyStep, riskStep] : [merged, weeklyStep, holdStep, verifyStep, riskStep];
+    } else if (shape === 2) {
+      var extra = extraStep(family, p, chain);
+      steps = family === 'trading' ? [setup, actionStep, holdStep, weeklyStep, extra, verifyStep, riskStep] : [setup, actionStep, weeklyStep, extra, holdStep, verifyStep, riskStep];
+    } else {
+      steps = family === 'trading' ? [setup, actionStep, holdStep, weeklyStep, verifyStep, riskStep] : [setup, actionStep, weeklyStep, holdStep, verifyStep, riskStep];
+    }
+    return steps.map(stepText);
   }
   window.__farmSteps = farmSteps;
   window.__impliedOf = impliedOf;

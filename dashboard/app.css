@@ -152,3 +152,13 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 .steps .cost { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .note { margin-top: var(--step-3); }
 .ratio { display: block; color: var(--muted); font-size: 12px; }
+
+/* TR-1202-03: the detail drawer is wider and tighter so a whole farm plan
+   (five to seven steps) fits one 900px-tall screen without scrolling:
+   the factor equation runs in two columns and the steps sit denser. */
+.detail { width: min(620px, 94vw); padding: 20px var(--step-5); }
+.detail-section { margin-top: var(--step-4); padding-top: var(--step-3); }
+.equation { grid-template-columns: 1fr 1fr; column-gap: var(--step-5); }
+.steps { gap: var(--step-2); }
+.steps li { font-size: 13px; line-height: 1.45; }
+.steps .cost { font-size: 12px; margin-top: 1px; }

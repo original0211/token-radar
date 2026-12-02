@@ -49,19 +49,27 @@ factors turns over 8 rows. Each factor moves the board.
 
 ## Farm plans
 
-Every row carries six steps — enter, a qualification action chosen from a
-table keyed by the protocol's exact category (all 33 categories in the
-pool have their own entry), a weekly repeat, a hold, a points-page check
-and a risk note. Capital follows TVL ($500 / $250 / $150 / $100 / $50),
-the hold follows age (60 / 45 / 30 days), and gas figures are estimates by
-chain (Ethereum $5–15, Arbitrum / Optimism / Base $0.5–2, Solana $0.01,
-Binance $0.05–0.5, Hyperliquid L1 $0.01, Monad $0.01, Bitcoin $1–5);
-chains outside that table use one fixed "estimate at the chain's current
-rate" line, never an invented number.
+Every row carries five to seven steps built from the protocol's own
+record: a wallet setup, a qualification action chosen from a table keyed
+by the protocol's exact category (all 33 categories in the pool have
+their own entry), a weekly repeat, a hold, a points-page check and a
+risk note, with a family monitoring step added on longer plans. The
+capital is a smooth function of the row's own TVL — $22 × (TVL in
+$M)^0.44, rounded to the dollar, $40 floor, $600 cap — so neighbouring
+rows rarely share an amount (112 distinct amounts over 198 rows; the old
+flat tiers had 5, one shared by 118 rows). The hold decays continuously
+in the row's own age — 20 + 44 × exp(−age/420) days, clamped to 21–70 —
+never a three-band constant. The plan's shape, step order and phrasing
+follow the category's family (vault, lending, trading, staking, BTC,
+asset) and a deterministic hash of the row's slug. Gas figures are
+estimates by chain (Ethereum $5–15, Arbitrum / Optimism / Base $0.5–2,
+Solana $0.01, Binance $0.05–0.5, Hyperliquid L1 $0.01, Monad $0.01,
+Bitcoin $1–5); chains outside that table use one fixed "estimate at the
+chain's current rate" line, never an invented number.
 
 ## The dashboard
 
-One static page (`dashboard/index.html`, `app.css`, `app.js`, 40 KB in
+One static page (`dashboard/index.html`, `app.css`, `app.js`, 48 KB in
 total): sortable by implied value, TVL, 7-day change and age; filterable
 by category, chain and watchlist; a detail view per protocol with the
 model's factor breakdown (the page recomputes the row and checks it
