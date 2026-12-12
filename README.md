@@ -1,3 +1,7 @@
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/original0211/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/original0211/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 # Token Radar — pre-token protocols ranked by implied value
 
 A radar for the token-radar-01 bounty: it reads a sealed DefiLlama snapshot
@@ -54,10 +58,11 @@ record: a wallet setup, a qualification action chosen from a table keyed
 by the protocol's exact category (all 33 categories in the pool have
 their own entry), a weekly repeat, a hold, a points-page check and a
 risk note, with a family monitoring step added on longer plans. The
-capital is a smooth function of the row's own TVL — $22 × (TVL in
-$M)^0.44, rounded to the dollar, $40 floor, $600 cap — so neighbouring
-rows rarely share an amount (112 distinct amounts over 198 rows; the old
-flat tiers had 5, one shared by 118 rows). The hold decays continuously
+capital is a smooth log-linear function of the row's own TVL — $40 + $100
+× ln(TVL / $5M), rounded to the dollar, $40 floor, $600 cap — so
+neighbouring rows rarely share an amount (154 distinct amounts over 198
+rows, largest shared group 4; the old flat tiers had 5, one shared by
+118 rows). The hold decays continuously
 in the row's own age — 20 + 44 × exp(−age/420) days, clamped to 21–70 —
 never a three-band constant. The plan's shape, step order and phrasing
 follow the category's family (vault, lending, trading, staking, BTC,
