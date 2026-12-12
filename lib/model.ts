@@ -51,11 +51,11 @@
 //
 // Farm plans: five to seven steps per row, each "Action. Cost: .... Time:
 // ....". The plan is built from the protocol's own record, not from tiers:
-//   capital = clamp(round(22 * (TVL in $M)^0.44), $40, $600) — a smooth
-//     function of the row's own TVL, so two rows share an amount only when
-//     their TVLs sit within rounding distance of each other (on this
-//     snapshot 112 distinct amounts over 198 rows, largest shared group 6;
-//     a flat tier gave 5 amounts, one of them shared by 118 rows);
+//   capital = clamp(round(40 + 100 * ln(TVL / $5M)), $40, $600) — a smooth
+//     log-linear function of the row's own TVL, so two rows share an amount
+//     only when their TVLs sit within rounding distance of each other (on
+//     this snapshot 154 distinct amounts over 198 rows, largest shared
+//     group 4; a flat tier gave 5 amounts, one of them shared by 118 rows);
 //   hold = clamp(round(20 + 44 * exp(-age_days / 420)), 21, 70) days — a
 //     continuous decay in the row's own age (missing age counts as 365),
 //     never a three-band constant (42 distinct holds on this snapshot);
@@ -452,12 +452,13 @@ function fmtPctChange(n: number): string {
 
 /**
  * How much capital one farm position needs, from the protocol's own TVL:
- * $22 x (TVL in $M)^0.44, rounded to the dollar, floored at $40 and capped
- * at $600. A smooth curve, not a tier: the amount moves with every row's
- * TVL, and two rows share one only when their TVLs are near-equal.
+ * $40 + $100 x ln(TVL / $5M), rounded to the dollar, floored at $40 and
+ * capped at $600. A smooth log-linear curve, not a tier: the amount moves
+ * with every row's TVL, and two rows share one only when their TVLs are
+ * near-equal.
  */
 function capitalFor(p: SnapshotProtocol): number {
-  return Math.min(600, Math.max(40, Math.round(22 * Math.pow(p.tvl_usd / 1e6, 0.44))));
+  return Math.min(600, Math.max(40, Math.round(40 + 100 * Math.log(p.tvl_usd / 5e6))));
 }
 
 /**
@@ -695,8 +696,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   };
   const sizing =
     phr === 0
-      ? ` The $${capital} is sized from ${p.name}'s own TVL of ${tvl} (capital = $22 x (TVL in $M)^0.44, rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.`
-      : ` Size note: $${capital} for a ${tvl} TVL protocol; the radar scales the position with TVL^0.44 from a $22 base, never a flat tier.`;
+      ? ` The $${capital} is sized from ${p.name}'s own TVL of ${tvl} (capital = $40 + $100 x ln(TVL / $5M), rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.`
+      : ` Size note: $${capital} for a ${tvl} TVL protocol; the radar scales the position with the log of TVL from a $40 base, never a flat tier.`;
   const actionStep: FarmStep = {
     text: action + sizing,
     cost: `$${capital} of capital and ${gas}`,

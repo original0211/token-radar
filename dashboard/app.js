@@ -91,11 +91,11 @@
     return '$' + Math.round(n);
   }
   function fmtPctChange(n) { return (n > 0 ? '+' : '') + n.toFixed(2) + '%'; }
-  // Capital is a smooth function of the row's own TVL: $22 x (TVL in $M)^0.44,
-  // rounded to the dollar, $40 floor, $600 cap. Hold decays continuously in
-  // the row's own age: 20 + 44 * exp(-age / 420) days, clamped to 21..70;
-  // a missing age counts as 365 days.
-  function capitalFor(p) { return Math.min(600, Math.max(40, Math.round(22 * Math.pow(p.tvl_usd / 1e6, 0.44)))); }
+  // Capital is a smooth log-linear function of the row's own TVL:
+  // $40 + $100 x ln(TVL / $5M), rounded to the dollar, $40 floor, $600 cap.
+  // Hold decays continuously in the row's own age: 20 + 44 * exp(-age / 420)
+  // days, clamped to 21..70; a missing age counts as 365 days.
+  function capitalFor(p) { return Math.min(600, Math.max(40, Math.round(40 + 100 * Math.log(p.tvl_usd / 5e6)))); }
   function holdDaysFor(age) {
     var a = (age === null || age === undefined) ? 365 : age;
     return Math.min(70, Math.max(21, Math.round(20 + 44 * Math.exp(-a / 420))));
@@ -208,8 +208,8 @@
       time: '5 minutes'
     };
     var sizing = phr === 0
-      ? " The $" + capital + " is sized from " + p.name + "'s own TVL of " + tvl + ' (capital = $22 x (TVL in $M)^0.44, rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.'
-      : ' Size note: $' + capital + ' for a ' + tvl + ' TVL protocol; the radar scales the position with TVL^0.44 from a $22 base, never a flat tier.';
+      ? " The $" + capital + " is sized from " + p.name + "'s own TVL of " + tvl + ' (capital = $40 + $100 x ln(TVL / $5M), rounded to the dollar, $40 floor, $600 cap), not from a fixed tier.'
+      : ' Size note: $' + capital + ' for a ' + tvl + ' TVL protocol; the radar scales the position with the log of TVL from a $40 base, never a flat tier.';
     var actionStep = { text: a.action + sizing, cost: '$' + capital + ' of capital and ' + gas, time: '15 minutes to set up' };
     var weeklyStep = {
       text: (phr === 0
